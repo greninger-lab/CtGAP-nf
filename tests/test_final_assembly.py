@@ -18,7 +18,7 @@ class FinalAssemblyTests(unittest.TestCase):
         with self.assembly.open('w') as handle:
             for i, length in enumerate(lengths):
                 handle.write(f'>contig{i}\n' + 'A' * length + '\n')
-        return final_check.assess('sample', self.assembly, minimum)
+        return final_check.assess('sample', self.assembly, minimum, expected_size=500)
 
     def test_boundary_is_inclusive(self):
         self.assertEqual(self.assess([499])['status'], 'SKIPPED')
@@ -42,12 +42,30 @@ class FinalAssemblyTests(unittest.TestCase):
 
     def test_multiline_sequence_lengths_are_combined(self):
         self.assembly.write_text('>contig\n' + 'A' * 250 + '\n' + 'C' * 250 + '\n')
-        self.assertEqual(final_check.assess('sample', self.assembly, 500)['longest_contig'], 500)
+        self.assertEqual(final_check.assess('sample', self.assembly, 500, expected_size=500)['longest_contig'], 500)
 
     def test_sequence_without_header_is_an_input_error(self):
         self.assembly.write_text('ACGT\n')
         with self.assertRaises(ValueError):
-            final_check.assess('sample', self.assembly, 500)
+            final_check.assess('sample', self.assembly, 500, expected_size=500)
+
+    def test_long_n_padded_scaffold_fails_completeness(self):
+        self.assembly.write_text('>scaffold\n' + 'A' * 190 + 'N' * 810 + '\n')
+        result = final_check.assess('sample', self.assembly, 500, expected_size=1000)
+        self.assertEqual(result['reason'], 'LOW_CALLED_GENOME_FRACTION')
+        self.assertEqual(result['n_percent'], 81)
+        self.assertEqual(result['eligible_called_bases'], 190)
+
+    def test_completeness_boundary_uses_unrounded_fraction(self):
+        for called, expected in [(799, 'SKIPPED'), (800, 'PASS')]:
+            self.assembly.write_text('>scaffold\n' + 'A' * called + 'N' * (1000-called) + '\n')
+            result = final_check.assess('sample', self.assembly, 500, expected_size=1000)
+            self.assertEqual(result['status'], expected)
+
+    def test_tiny_contigs_do_not_inflate_called_completeness(self):
+        result = self.assess([500] + [100] * 20)
+        self.assertEqual(result['eligible_called_bases'], 500)
+        self.assertEqual(result['called_bases'], 2500)
 
 
 if __name__ == '__main__':

@@ -15,22 +15,22 @@ class PhylogenyAlignmentTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
 
-    def prepare(self, text):
+    def prepare(self, text, minimum=0.8):
         alignment = self.root / 'input.fasta'
         alignment.write_text(text)
         return qc.prepare(alignment, self.root / 'filtered.fasta',
-                          self.root / 'qc.tsv', self.root / 'qc.log')
+                          self.root / 'qc.tsv', self.root / 'qc.log', minimum_called_fraction=minimum)
 
-    def test_all_missing_022_is_excluded_but_sparse_sample_is_retained(self):
+    def test_all_missing_and_sparse_samples_are_excluded(self):
         rows = self.prepare('>CHIR_022\nNN--NN--\n>CHIR_030\nNNNNNNNA\n>good\nACGTACGT\n')
         self.assertEqual([r['status'] for r in rows],
-                         ['EXCLUDED_NO_CALLED_BASES', 'INCLUDED_HIGH_MISSING_DATA', 'INCLUDED'])
-        self.assertEqual((self.root / 'filtered.fasta').read_text(), '>CHIR_030\nNNNNNNNA\n>good\nACGTACGT\n')
+                         ['EXCLUDED_NO_CALLED_BASES', 'EXCLUDED_LOW_CALLED_FRACTION', 'INCLUDED'])
+        self.assertEqual((self.root / 'filtered.fasta').read_text(), '>good\nACGTACGT\n')
         self.assertEqual(rows[1]['called_percent'], 12.5)
         self.assertIn('EXCLUDED_NO_CALLED_BASES: CHIR_022', (self.root / 'qc.log').read_text())
 
     def test_multiline_lowercase_and_ambiguous_only_sequences(self):
-        rows = self.prepare('>valid comment\naCg\nt-N\n>ambiguous\nRYSN--\n')
+        rows = self.prepare('>valid comment\naCg\nt-N\n>ambiguous\nRYSN--\n', minimum=0.5)
         self.assertEqual(rows[0]['called_bases'], 4)
         self.assertEqual(rows[0]['alignment_length'], 6)
         self.assertEqual(rows[1]['status'], 'EXCLUDED_NO_CALLED_BASES')
@@ -56,6 +56,12 @@ class PhylogenyAlignmentTests(unittest.TestCase):
         for text in ('ACGT\n', '>\nACGT\n', '>a\nACGT\n>a\nACGT\n'):
             with self.assertRaises(ValueError):
                 self.prepare(text)
+
+    def test_called_fraction_boundary_is_inclusive_and_configurable(self):
+        rows = self.prepare('>boundary\nACGTNNACGT\n>below\nACGTNNNACG\n')
+        self.assertEqual([row['status'] for row in rows], ['INCLUDED', 'EXCLUDED_LOW_CALLED_FRACTION'])
+        rows = self.prepare('>sparse\nANNNNNNNNN\n', minimum=0.1)
+        self.assertEqual(rows[0]['status'], 'INCLUDED_HIGH_MISSING_DATA')
 
 
 if __name__ == '__main__':

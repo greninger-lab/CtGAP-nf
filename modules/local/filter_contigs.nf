@@ -48,7 +48,7 @@ process FILTER_MINIMAP2_ALIGN {
 
     script:
     """
-    minimap2 -c --secondary=no -x asm5 -t ${task.cpus} ${params.ref_genome} ${assembly} > assembly.paf 2> minimap2.log
+    minimap2 -c --cs=long --secondary=no -x asm5 -t ${task.cpus} ${params.ref_genome} ${assembly} > assembly.paf 2> minimap2.log
     """
 }
 
@@ -81,6 +81,7 @@ process FILTER_APPLY_CONTIGS {
         --min-identity ${params.filter_min_identity} \\
         --min-coverage ${params.filter_min_coverage} \\
         --minimum-length ${params.quast_min_contig} \\
+        --min-retained-fraction ${params.filter_min_retained_fraction} \\
         --filtered '${sample_id}.assembly.filtered.fasta' \\
         --backup '${sample_id}.assembly.unfiltered.fasta' \\
         --report '${sample_id}.filter_report.txt'
@@ -111,7 +112,7 @@ process FILTER_SUMMARY {
 
     script:
     """
-    echo -e "sample\\toriginal_bp\\tfiltered_bp\\tremoved_bp\\ttotal_contigs\\tkept_contigs" > assembly_filter_summary.tsv
+    echo -e "sample\\toriginal_bp\\tfiltered_bp\\tremoved_bp\\ttotal_contigs\\tkept_contigs\\tretained_called_fraction\\toutcome" > assembly_filter_summary.tsv
 
     for report in reports/*; do
         sample=\$(grep "^Sample:" "\$report" | head -1 | awk '{print \$2}')
@@ -124,7 +125,9 @@ process FILTER_SUMMARY {
         removed_bp=\$(grep "^Removed:" "\$report" | head -1 | awk '{print \$2}')
         total=\$(grep "^Total contigs:" "\$report" | head -1 | awk '{print \$3}')
         kept=\$(grep "^Kept contigs:" "\$report" | head -1 | awk '{print \$3}')
-        echo -e "\${sample:-NA}\\t\${original:-NA}\\t\${filtered:-NA}\\t\${removed_bp:-NA}\\t\${total:-NA}\\t\${kept:-NA}" >> assembly_filter_summary.tsv
+        retained=\$(grep "^Retained called fraction:" "\$report" | head -1 | awk '{print \$4}')
+        outcome=\$(grep "^Outcome:" "\$report" | head -1 | awk '{print \$2}')
+        echo -e "\${sample:-NA}\\t\${original:-NA}\\t\${filtered:-NA}\\t\${removed_bp:-NA}\\t\${total:-NA}\\t\${kept:-NA}\\t\${retained:-NA}\\t\${outcome:-NA}" >> assembly_filter_summary.tsv
     done
 
     sort -t\$'\\t' -k1,1 -o assembly_filter_summary.tsv <(head -1 assembly_filter_summary.tsv) <(tail -n +2 assembly_filter_summary.tsv | sort -t\$'\\t' -k1,1)

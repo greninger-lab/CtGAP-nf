@@ -1,4 +1,5 @@
 nextflow.enable.dsl = 2
+params.phylogeny_min_called_fraction = 0.8
 params.outdir = 'phylogeny-qc-test-output'
 params.organism = 'ct'
 params.too_few = false
@@ -34,9 +35,9 @@ workflow {
         assert metrics.text.contains('CHIR_022\t1000\t0\t0.0\tEXCLUDED_NO_CALLED_BASES')
         assert metrics.text.contains('all_gaps\t1000\t0\t0.0\tEXCLUDED_NO_CALLED_BASES')
         if (!params.too_few) {
-            assert metrics.text.contains('sparse\t1000\t100\t10.0\tINCLUDED_HIGH_MISSING_DATA')
+            assert metrics.text.contains('sparse\t1000\t100\t10.0\tEXCLUDED_LOW_CALLED_FRACTION')
         }
-        'PASS: no-data samples are excluded and sparse samples are reported'
+        'PASS: no-data samples are excluded and sparse samples are excluded and reported'
     }.view()
     IQTREE(PREPARE_PHYLOGENY_ALIGNMENT.out.alignment)
     IQTREE.out.tree.map { tree ->
@@ -45,7 +46,7 @@ workflow {
         } else {
             assert !tree.text.contains('CHIR_022')
             assert !tree.text.contains('all_gaps')
-            assert tree.text.contains('sparse')
+            assert !tree.text.contains('sparse')
             (0..3).each { assert tree.text.contains("sample${it}") }
         }
         'PASS: supported tree uses retained taxa, or skips when fewer than four remain'

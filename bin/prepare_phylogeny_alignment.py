@@ -3,10 +3,11 @@
 
 import argparse
 import csv
+import math
 from pathlib import Path
 
 
-def prepare(alignment, filtered, metrics, report):
+def prepare(alignment, filtered, metrics, report, minimum_called_fraction=0.8):
     records = []
     names = set()
     with open(alignment) as handle:
@@ -31,23 +32,26 @@ def prepare(alignment, filtered, metrics, report):
             called = sum(sequence.count(base) for base in 'ACGT')
             percent = 100 * called / len(sequence) if sequence else 0
             status = ('EXCLUDED_NO_CALLED_BASES' if not called else
+                      'EXCLUDED_LOW_CALLED_FRACTION' if called / len(sequence) < minimum_called_fraction else
                       'INCLUDED_HIGH_MISSING_DATA' if percent < 50 else 'INCLUDED')
             rows.append(dict(sequence=name, alignment_length=len(sequence),
-                             called_bases=called, called_percent=round(percent, 4), status=status))
-            if called:
+                             called_bases=called, called_percent=round(percent, 4), status=status,
+                             minimum_called_fraction=minimum_called_fraction))
+            if status.startswith('INCLUDED'):
                 handle.write(f'>{name}\n{sequence}\n')
     with open(metrics, 'w', newline='') as handle:
         writer = csv.DictWriter(handle, fieldnames=[
-            'sequence', 'alignment_length', 'called_bases', 'called_percent', 'status'], delimiter='\t')
+            'sequence', 'alignment_length', 'called_bases', 'called_percent', 'status', 'minimum_called_fraction'], delimiter='\t')
         writer.writeheader()
         writer.writerows(rows)
-    excluded = [row['sequence'] for row in rows if row['status'] == 'EXCLUDED_NO_CALLED_BASES']
+    excluded = [row for row in rows if row['status'].startswith('EXCLUDED')]
     sparse = [row['sequence'] for row in rows if row['status'] == 'INCLUDED_HIGH_MISSING_DATA']
     Path(report).write_text(
         'Phylogeny Alignment QC\n'
+        f'Minimum called alignment fraction: {minimum_called_fraction:g}\n'
         f'Input sequences: {len(rows)}\nIncluded sequences: {len(rows) - len(excluded)}\n'
-        f'Excluded sequences without A/C/G/T bases: {len(excluded)}\n'
-        + ''.join(f'EXCLUDED_NO_CALLED_BASES: {name}\n' for name in excluded)
+        f'Excluded sequences: {len(excluded)}\n'
+        + ''.join(f"{row['status']}: {row['sequence']} ({row['called_percent']:g}% called)\n" for row in excluded)
         + ''.join(f'WARNING: {name} retained with more than 50% missing/ambiguous bases\n' for name in sparse)
     )
     return rows
@@ -57,7 +61,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('alignment', 'filtered', 'metrics', 'report'):
         parser.add_argument(f'--{name}', required=True)
-    prepare(**vars(parser.parse_args()))
+    parser.add_argument('--minimum-called-fraction', type=float, default=0.8)
+    args = parser.parse_args()
+    if not math.isfinite(args.minimum_called_fraction) or not 0 <= args.minimum_called_fraction <= 1:
+        parser.error('Minimum called fraction must be between 0 and 1')
+    prepare(**vars(args))
 
 
 if __name__ == '__main__':

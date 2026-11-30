@@ -48,6 +48,13 @@ class AssemblyCoverageTests(unittest.TestCase):
         self.assertEqual(result['reference'], 'ref23')
         self.assertEqual(result['mean_depth'], 12)
 
+    def test_depth_gate_rejects_combined_reference_set(self):
+        with self.assertRaisesRegex(ValueError, 'single-reference alignment'):
+            coverage_check.best_coverage(self.coverage([9.4] * 21), require_single_reference=True)
+        result = coverage_check.assess('sample', 'denovo', self.r1, self.r2,
+                                      self.coverage([107.9]), 10, require_single_reference=True)
+        self.assertEqual(result['status'], 'PASS')
+
     def test_empty_extracted_reads_override_high_alignment_depth(self):
         self.r1 = self.fastq('empty1', 0)
         self.r2 = self.fastq('empty2', 0)

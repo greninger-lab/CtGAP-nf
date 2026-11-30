@@ -24,6 +24,7 @@ process CHECK_ASSEMBLY_COVERAGE {
         --sample '${sample_id}' --method '${method}' \\
         --r1 '${r1}' --r2 '${r2}' --coverage '${coverage}' \\
         --minimum-depth ${params.min_assembly_depth} \\
+        --require-single-reference \\
         --metrics '${sample_id}.${method}.coverage_check.tsv' \\
         --error-report '${sample_id}.${method}.coverage_error.txt')
     """

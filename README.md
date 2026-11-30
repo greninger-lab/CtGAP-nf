@@ -233,6 +233,10 @@ All parameters can be set via command line (`--param value`) or in `nextflow.con
 | `--shovill_depth` | `200` | Shovill depth limit |
 | `--min_assembly_depth` | `10` | Minimum mapped mean depth (×) required before each Shovill assembly path |
 | `--quast_min_contig` | `500` | Minimum contig length (bp) used by QUAST and the final-assembly gate |
+| `--ct_reference_size` | `1043000` | Expected genome size for scoring, final completeness, and annotation QC |
+| `--min_final_called_fraction` | `0.8` | Minimum called bases in eligible contigs / expected genome size |
+| `--phylogeny_min_called_fraction` | `0.8` | Minimum called bases / reference alignment length for each tree row |
+| `--filter_min_retained_fraction` | `0.8` | Warn when filtering retains less than this fraction of original called sequence |
 | `--ragtag_min_len` | `1000` | Minimum contig length for scaffolding |
 
 See `nextflow.config` for the full list of parameters.
@@ -245,13 +249,19 @@ nextflow run main.nf --input_csv samples.csv -profile docker --min_assembly_dept
 
 Each requested assembly path must pass a coverage check before Shovill runs:
 
-- **De novo:** after `DENOVO_SAMTOOLS_REF24`, use the highest per-reference mean
-  depth from `samtools coverage` against the reference set. Unused references do
-  not dilute the depth by being averaged together.
+- **De novo:** use mean depth against the single selected reference from
+  `REF_SAMTOOLS_NAMESORT`, checking the cleaned read pairs destined for Shovill.
 - **Reference-guided:** use coverage against the selected reference, calculated
   by `REF_SAMTOOLS_NAMESORT`. After `BAMTOFASTQ`, also check the actual extracted
   paired FASTQs destined for `REF_SHOVILL`, so an empty extraction is rejected
   even if the alignment contained mapped reads.
+
+Both paths reuse the same single-reference alignment. The combined reference-set
+alignment remains available for coverage reports, but it is not used to decide
+whether to assemble: reads can be distributed among homologous references and
+make the best individual reference's depth misleadingly low. The gate rejects
+multi-reference coverage tables. De novo-only mode also requires the configured
+`--ref_genome_bt2_prefix` single-reference index.
 
 Depth must be at least `--min_assembly_depth` (default **10×**). Both mates must
 contain reads and have equal read counts. Header-only coverage is treated as zero
@@ -285,20 +295,29 @@ actual R1/R2 read counts, and reasons such as `NO_READ_PAIRS` or `LOW_MAPPED_DEP
 
 ### Assembly Contig Filtering
 
-The contig filter uses base-level minimap2 alignments (`-c --secondary=no`),
+The contig filter uses base-level minimap2 alignments (`-c --cs=long --secondary=no`),
 requiring at least 90% aligned identity and 50% query coverage by default
-(`--filter_min_identity` and `--filter_min_coverage`). Coverage uses the union of
-aligned query intervals, so overlapping alignments cannot inflate it above 100%.
-Unaligned scaffold gaps count against coverage, but not aligned identity.
+(`--filter_min_identity` and `--filter_min_coverage`). Identity counts matching
+A/C/G/T bases over aligned called base pairs; insertions, deletions, and ambiguous
+pairs are excluded. Coverage counts unique called query bases aligned, divided
+by full contig length. Overlaps cannot inflate it above 100%; gaps and Ns count
+against coverage. This keeps matching scaffold sequence from being rejected
+solely because alignment gaps lower the match/block-length ratio.
 
 If no passing contig reaches `--quast_min_contig`, the filter retains the original
 assembly. This includes cases where only tiny fragments pass. The per-sample
 `best/*.filter_report.txt` records `ORIGINAL_RETAINED_NO_ELIGIBLE_FILTERED_CONTIGS`
 and shows both filter decisions and final actions. Kept counts and sizes describe
 the actual output, including fallback. Retained originals still undergo the final
-length gate and should be reviewed for contaminants when fallback is reported.
+completeness gate and should be reviewed for contaminants when fallback is reported.
+The report records original and retained called bases. Retention below
+`--filter_min_retained_fraction` (default `0.8`) produces
+`FILTERED_HIGH_SEQUENCE_LOSS` and a warning. The final completeness gate prevents
+a few surviving fragments from being reported as a successful genome.
+`reports/assembly_filter_summary.tsv` includes the retained called fraction and
+outcome for each sample, so substantial loss is visible in the batch summary too.
 
-### Final Assembly Length Gate
+### Final Assembly Length and Completeness Gate
 
 After assembly selection and optional contig filtering, `CHECK_FINAL_ASSEMBLY`
 requires at least one contig of **500 bp or longer**, matching QUAST's default
@@ -306,7 +325,16 @@ cutoff. A collection of shorter contigs does not pass, even if their combined
 length exceeds 500 bp. The shared cutoff is controlled by `--quast_min_contig`
 (a positive integer, default `500`).
 
-Samples without an eligible contig are skipped before `QUAST_FINAL`, typing,
+Called A/C/G/T bases in contigs meeting that length cutoff must also total at
+least **80% of the expected genome size**. Configure the fraction with
+`--min_final_called_fraction` (default `0.8`) and expected size with
+`--ct_reference_size` (default `1043000`). Ns, ambiguous bases, and shorter contigs
+do not contribute to completeness. Setting the fraction to `0` restores a
+length-only gate. Counts, fragmentation, N percentage, and called completeness
+are recorded for every candidate. This is a sequence-amount screen, not proof of
+structural accuracy or unique genome coverage; duplicated sequence can inflate it.
+
+Samples failing length or completeness are skipped before `QUAST_FINAL`, typing,
 annotation, mixed detection, and plasmid analysis. They are excluded from normal
 genome reports and successful-sample summaries; passing samples continue.
 The rejected assembly and its filtering report remain available for investigation.
@@ -315,12 +343,15 @@ The rejected assembly and its filtering report remain available for investigatio
 - `02_reports/errors/{sample}.final_assembly_error.txt`: copies of those reports.
 - `02_reports/summaries/final_assembly_checks.tsv`: metrics for all final assemblies checked.
 - `02_reports/summaries/final_assembly_errors.tsv`: rejected samples with reason
-  `NO_CONTIGS_ABOVE_MIN_LENGTH`, contig counts, total bases, longest contig, and cutoff.
+  `NO_CONTIGS_ABOVE_MIN_LENGTH` or `LOW_CALLED_GENOME_FRACTION`, with length and called-base metrics.
 - `reports/assembly_checks/`: individual check TSVs.
 
 These error reports are published even if every final assembly is rejected.
 Successful final QUAST outputs, including `quast.log`, are published under
 `{outdir}/{sample}/final/assembly_statistics/`.
+When resuming an older run under stricter QC, use a fresh `--outdir` with the same
+launch/cache and work directory. Nextflow does not remove older published files
+for samples that are now excluded.
 
 ---
 
@@ -391,12 +422,17 @@ is selected without comparison; if neither passes, the sample is reported as ski
 
 | Metric | Weight | Full Score Criteria |
 |---|---|---|
-| N50 | 40 pts | ≥95% of expected genome size (1.04 Mb) |
+| Called N50 | 40 pts | ≥95% of expected genome size |
 | Contig count | 30 pts | ≤2 contigs |
-| Length accuracy | 20 pts | Within 10 kb of expected 1.04 Mb |
+| Called length accuracy | 20 pts | Within 10 kb of expected genome size |
 | GC content | 10 pts | 40–42% (optimal for Ct) |
 
 De novo assembly is preferred in ties or close calls (within 2 points), as it introduces less reference bias.
+Called N50 and length are calculated from actual A/C/G/T bases in eligible
+contigs, excluding N padding. Candidates below the final called completeness
+threshold receive zero points, so they cannot outrank complete candidates.
+Selection reports include both scaffold and called-sequence metrics. The final
+gate still evaluates the selected assembly after filtering.
 
 ---
 
@@ -519,10 +555,13 @@ is optional; the TSV remains required for assembly selection and reporting.
 
 ### Phylogeny alignment quality checks
 
-Before IQ-TREE runs, alignment rows containing no called A/C/G/T bases are
-excluded. IQ-TREE rejects sequences made entirely of gaps or missing data.
-Rows with some called bases are retained; those with more than 50% missing or
-ambiguous bases are flagged for review. Exclusion affects tree construction only.
+Before IQ-TREE runs, each alignment row must have called A/C/G/T bases at
+**80% or more** of reference alignment positions. Configure this fraction with
+`--phylogeny_min_called_fraction` (default `0.8`). Rows below it are reported as
+`EXCLUDED_LOW_CALLED_FRACTION`; rows with no called bases are always excluded as
+`EXCLUDED_NO_CALLED_BASES`. Setting the fraction to `0` retains the earlier
+nonempty-row rule, with warnings for rows exceeding 50% missing data. This check
+applies to samples and reference taxa and affects tree construction only.
 
 The `tree/` directory contains the original `ska_alignment.fasta`, the filtered
 `iqtree_alignment.fasta`, and per-sequence metrics in `phylogeny_alignment_qc.tsv`
@@ -575,6 +614,7 @@ python3 -B -m unittest discover -s tests -v
 nextflow run tests/contig_filter_routing.nf --outdir contig-filter-test-output
 nextflow run tests/assembly_routing.nf --outdir coverage-test-output
 nextflow run tests/assembly_routing.nf --all_rejected true --outdir coverage-test-empty-output
+nextflow run tests/assembly_selection_called_bases.nf --outdir assembly-selection-called-test-output
 nextflow run tests/final_assembly_routing.nf -c tests/final_assembly_routing.config --outdir final-assembly-test-output
 nextflow run tests/final_assembly_routing.nf -c tests/final_assembly_routing.config --all_rejected true --outdir final-assembly-test-empty-output
 nextflow run tests/annotation_summary.nf --outdir annotation-summary-test-empty-output
@@ -592,4 +632,4 @@ The annotation mapping tests require local Bowtie2 and samtools. They use a Bakt
 stand-in that renames contigs, then verify real indexed BAMs against those exported
 sequences and GenBank names, including reads on the second contig.
 The phylogeny QC tests require local `iqtree2` and run the real tree builder after
-excluding all-missing sequences, including the minimum-taxon skip path.
+excluding missing and sparse sequences, including the minimum-taxon skip path.

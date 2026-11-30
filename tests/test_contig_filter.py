@@ -12,9 +12,11 @@ spec.loader.exec_module(contig_filter)
 def paf(name, length, start=0, end=None, identity=99, secondary=False):
     end = length if end is None else end
     block = end - start
+    matches = int(block * identity / 100)
+    cs = f':{matches}' + '*ca' * (block - matches)
     return (f'{name}\t{length}\t{start}\t{end}\t+\tref\t2000000\t0\t{block}\t'
             f'{int(block * identity / 100)}\t{block}\t60\ttp:A:{"S" if secondary else "P"}'
-            f'\tcg:Z:{block}M\n')
+            f'\tcg:Z:{block}M\tcs:Z:{cs}\n')
 
 
 class ContigFilterTests(unittest.TestCase):
@@ -60,7 +62,7 @@ class ContigFilterTests(unittest.TestCase):
 
     def test_base_aligned_genome_survives_and_contaminant_is_removed(self):
         self.prepare([('genome', 1000), ('contaminant', 800)], [paf('genome', 1000)])
-        self.assertEqual(self.run_filter(), 'FILTERED')
+        self.assertEqual(self.run_filter(), 'FILTERED_HIGH_SEQUENCE_LOSS')
         self.assertEqual([r[0] for r in contig_filter.read_fasta(self.filtered)], ['genome'])
         self.assertIn('Removed: 800 bp', self.report.read_text())
 
@@ -88,7 +90,7 @@ class ContigFilterTests(unittest.TestCase):
     def test_thresholds_and_eligible_length_are_inclusive(self):
         self.prepare([('genome', 500), ('contaminant', 700)],
                      [paf('genome', 500, 0, 250, 90)])
-        self.assertEqual(self.run_filter(), 'FILTERED')
+        self.assertEqual(self.run_filter(), 'FILTERED_HIGH_SEQUENCE_LOSS')
         self.assertEqual(self.run_filter(minimum=501), 'ORIGINAL_RETAINED_NO_ELIGIBLE_FILTERED_CONTIGS')
 
     def test_no_alignments_and_empty_assemblies_preserve_original(self):
@@ -101,6 +103,33 @@ class ContigFilterTests(unittest.TestCase):
         records = self.prepare([('genome', 1000)], [paf('genome', 900)])
         with self.assertRaisesRegex(ValueError, 'Invalid PAF'):
             contig_filter.assess(records, self.paf, 90, 50)
+
+    def test_large_insertions_do_not_reduce_base_identity(self):
+        records = [('genome', '>genome', 'A' * 400 + 'N' * 200 + 'A' * 400)]
+        self.paf.write_text('genome\t1000\t0\t1000\t+\tref\t800\t0\t800\t800\t1000\t60\tcg:Z:400M200I400M\tcs:Z:=' +
+                            'a' * 400 + '+' + 'n' * 200 + '=' + 'a' * 400 + '\n')
+        self.assertEqual(contig_filter.assess(records, self.paf, 90, 50)[0][2:], (100, 80, 'KEEP'))
+
+    def test_ambiguous_aligned_bases_do_not_count_as_matches_or_coverage(self):
+        records = [('genome', '>genome', 'ACGTNNACGT')]
+        self.paf.write_text('genome\t10\t0\t10\t+\tref\t10\t0\t10\t8\t10\t60\tcg:Z:10M\tcs:Z:=acgtnnacgt\n')
+        self.assertEqual(contig_filter.assess(records, self.paf, 90, 50)[0][2:], (100, 80, 'KEEP'))
+
+    def test_reverse_alignment_coordinates_and_short_cs_tags(self):
+        matches, paired, intervals = contig_filter.called_alignment(':3*ac+gg:2', 'AAACCGGG', 0, 8, '-')
+        self.assertEqual((matches, paired), (5, 6))
+        self.assertEqual(contig_filter.union_length(intervals), 6)
+        self.assertEqual(sorted(intervals), [(0, 2), (4, 5), (5, 8)])
+
+    def test_malformed_cs_tag_is_not_silently_accepted(self):
+        for cs in (':4!', ':3', ''):
+            with self.assertRaises(ValueError):
+                contig_filter.called_alignment(cs, 'AAAA', 0, 4, '+')
+
+    def test_substantial_sequence_loss_is_explicitly_reported(self):
+        self.prepare([('genome', 2000), ('fragment', 500)], [paf('genome', 2000, identity=70), paf('fragment', 500)])
+        self.assertEqual(self.run_filter(), 'FILTERED_HIGH_SEQUENCE_LOSS')
+        self.assertIn('Retained called fraction: 0.2', self.report.read_text())
 
 
 if __name__ == '__main__':

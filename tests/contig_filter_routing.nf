@@ -1,4 +1,7 @@
 nextflow.enable.dsl = 2
+params.ct_reference_size = 1000
+params.min_final_called_fraction = 0.8
+params.filter_min_retained_fraction = 0.8
 params.outdir = 'contig-filter-test-output'
 params.filter_min_identity = 90
 params.filter_min_coverage = 50
@@ -21,8 +24,8 @@ process GENERATE {
     Path('assembly.fasta').write_text('>genome\\n' + 'A' * 1000 + '\\n>tiny\\n' + 'A' * 200 + '\\n>other\\n' + 'C' * 600 + '\\n')
     Path('assembly.fasta.fai').write_text('genome\\t1000\\n')
     Path('assembly.paf').write_text(
-        'genome\\t1000\\t0\\t1000\\t+\\tref\\t1000\\t0\\t1000\\t${matches}\\t1000\\t60\\ttp:A:P\\tcg:Z:1000M\\n'
-        'tiny\\t200\\t0\\t200\\t+\\tref\\t1000\\t0\\t200\\t200\\t200\\t60\\ttp:A:P\\tcg:Z:200M\\n')
+        'genome\\t1000\\t0\\t1000\\t+\\tref\\t1000\\t0\\t1000\\t${matches}\\t1000\\t60\\ttp:A:P\\tcg:Z:1000M\\tcs:Z::${matches}' + '*ca' * (1000-${matches}) + '\\n' +
+        'tiny\\t200\\t0\\t200\\t+\\tref\\t1000\\t0\\t200\\t200\\t200\\t60\\ttp:A:P\\tcg:Z:200M\\tcs:Z::200\\n')
     PY
     """
 }
@@ -41,7 +44,7 @@ workflow {
     FILTER_SUMMARY(FILTER_APPLY_CONTIGS.out.report.collect())
     FILTER_SUMMARY.out.summary.map { summary ->
         assert summary.text.contains('fallback\t1800\t1800\t0\t3\t3')
-        assert summary.text.contains('filtered\t1800\t1200\t600\t3\t2')
+        assert summary.text.contains('filtered\t1800\t1200\t600\t3\t2\t0.666667\tFILTERED_HIGH_SEQUENCE_LOSS')
         'PASS: summary counts match actual filtered and fallback outputs'
     }.view()
     CHECK_FINAL_ASSEMBLY(FILTER_APPLY_CONTIGS.out.assembly, Channel.value(file("${projectDir}/../bin/check_final_assembly.py", checkIfExists: true)))

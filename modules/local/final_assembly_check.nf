@@ -21,6 +21,8 @@ process CHECK_FINAL_ASSEMBLY {
     PASSES=\$(python3 '${checker}' \\
         --sample '${sample_id}' --assembly '${assembly}' \\
         --minimum-length ${params.quast_min_contig} \\
+        --expected-size ${params.ct_reference_size} \\
+        --min-called-fraction ${params.min_final_called_fraction} \\
         --metrics '${sample_id}.final_assembly_check.tsv' \\
         --error-report '${sample_id}.final_assembly_error.txt')
     """

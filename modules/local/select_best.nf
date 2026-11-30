@@ -42,14 +42,48 @@ process SELECT_BEST_ASSEMBLY {
                     metrics[row[0]] = row[1]
         return metrics
 
-    def score_assembly(stats, expected_length=1040000):
+    def add_called_metrics(stats, assembly):
+        # Use actual called sequence, not scaffold length padded with Ns.
+        contigs = []
+        current = None
+        called = 0
+        with open(assembly) as handle:
+            for line in handle:
+                if line.startswith('>'):
+                    if current is not None and current >= ${params.quast_min_contig}:
+                        contigs.append(called)
+                    current, called = 0, 0
+                elif line.strip():
+                    if current is None:
+                        raise ValueError('Sequence before first FASTA header')
+                    sequence = ''.join(line.split()).upper()
+                    current += len(sequence)
+                    called += sum(sequence.count(base) for base in 'ACGT')
+        if current is not None and current >= ${params.quast_min_contig}:
+            contigs.append(called)
+        total = sum(contigs)
+        cumulative = 0
+        n50 = 0
+        for length in sorted(contigs, reverse=True):
+            cumulative += length
+            if cumulative >= total / 2:
+                n50 = length
+                break
+        stats['Called length'] = str(total)
+        stats['Called N50'] = str(n50)
+
+    def score_assembly(stats, expected_length=${params.ct_reference_size}):
         # Calculate quality score (0-100 scale) matching Snakemake select_best_assembly.py
         score = 0
 
-        n50 = int(stats.get('N50', '0').replace(',', ''))
+        n50 = int(stats.get('Called N50', '0'))
         num_contigs = int(stats.get('# contigs', '9999').replace(',', ''))
-        total_length = int(stats.get('Total length', '0').replace(',', ''))
+        total_length = int(stats.get('Called length', '0'))
         gc_percent = float(stats.get('GC (%)', '0'))
+
+        # Incomplete drafts cannot outrank a candidate meeting final completeness.
+        if total_length < expected_length * ${params.min_final_called_fraction}:
+            return 0
 
         # N50 Score (40 points)
         n50_ratio = n50 / expected_length if expected_length > 0 else 0
@@ -95,6 +129,10 @@ process SELECT_BEST_ASSEMBLY {
     refguided_available = os.path.basename("${refguided_assembly}") != 'NO_FILE'
     denovo_stats = parse_quast("${denovo_quast}") if denovo_available else {}
     refguided_stats = parse_quast("${refguided_quast}") if refguided_available else {}
+    if denovo_available:
+        add_called_metrics(denovo_stats, "${denovo_assembly}")
+    if refguided_available:
+        add_called_metrics(refguided_stats, "${refguided_assembly}")
 
     denovo_score = score_assembly(denovo_stats) if denovo_available else 0
     refguided_score = score_assembly(refguided_stats) if refguided_available else 0
@@ -134,6 +172,8 @@ process SELECT_BEST_ASSEMBLY {
         report.write(f"  N50: {denovo_stats.get('N50', 'N/A')} bp\\n")
         report.write(f"  Contigs: {denovo_stats.get('# contigs', 'N/A')}\\n")
         report.write(f"  Length: {denovo_stats.get('Total length', 'N/A')} bp\\n")
+        report.write(f"  Called length: {denovo_stats.get('Called length', 'N/A')} bp\\n")
+        report.write(f"  Called N50: {denovo_stats.get('Called N50', 'N/A')} bp\\n")
         report.write(f"  GC%: {denovo_stats.get('GC (%)', 'N/A')}\\n\\n")
         report.write(f"Reference-Guided Assembly:\\n")
         report.write(f"  Available: {refguided_available}\\n")
@@ -141,6 +181,8 @@ process SELECT_BEST_ASSEMBLY {
         report.write(f"  N50: {refguided_stats.get('N50', 'N/A')} bp\\n")
         report.write(f"  Contigs: {refguided_stats.get('# contigs', 'N/A')}\\n")
         report.write(f"  Length: {refguided_stats.get('Total length', 'N/A')} bp\\n")
+        report.write(f"  Called length: {refguided_stats.get('Called length', 'N/A')} bp\\n")
+        report.write(f"  Called N50: {refguided_stats.get('Called N50', 'N/A')} bp\\n")
         report.write(f"  GC%: {refguided_stats.get('GC (%)', 'N/A')}\\n\\n")
         report.write(f"Score Difference: {abs(denovo_score - refguided_score):.2f} points\\n")
         report.write(f"Minimum margin for ref-denovo: {MIN_MARGIN_FOR_REFGUIDED} points\\n")

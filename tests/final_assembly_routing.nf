@@ -1,4 +1,6 @@
 nextflow.enable.dsl = 2
+params.ct_reference_size = 500
+params.min_final_called_fraction = 0.8
 params.quast_min_contig = 500
 params.outdir = 'final-assembly-test-output'
 params.all_rejected = false
@@ -12,12 +14,13 @@ process GENERATE {
     output:
     tuple val(sample_id), path("${sample_id}.fasta"), path("${sample_id}.method.txt")
     script:
-    def lengths = [boundary: [500], mixed: [600, 30], short: [499, 499], empty: []][sample_id]
+    def lengths = [boundary: [500], mixed: [600, 30], short: [499, 499], empty: [], gappy: [1000]][sample_id]
     """
     python3 - <<'PY'
     with open('${sample_id}.fasta', 'w') as handle:
         for i, length in enumerate(${lengths}):
-            handle.write(f'>contig{i}\\n' + 'A' * length + '\\n')
+            sequence = 'A' * 100 + 'N' * (length - 100) if '${sample_id}' == 'gappy' else 'A' * length
+            handle.write(f'>contig{i}\\n' + sequence + '\\n')
     with open('${sample_id}.method.txt', 'w') as handle:
         handle.write('denovo\\n')
     PY
@@ -25,7 +28,7 @@ process GENERATE {
 }
 
 workflow {
-    GENERATE(params.all_rejected ? Channel.of('short', 'empty') : Channel.of('boundary', 'mixed', 'short', 'empty'))
+    GENERATE(params.all_rejected ? Channel.of('short', 'empty', 'gappy') : Channel.of('boundary', 'mixed', 'short', 'empty', 'gappy'))
     candidates = GENERATE.out.map { id, fasta, method -> tuple(id, fasta) }
     CHECK_FINAL_ASSEMBLY(candidates, Channel.value(file("${projectDir}/../bin/check_final_assembly.py", checkIfExists: true)))
     passing = candidates.join(CHECK_FINAL_ASSEMBLY.out.decision)
@@ -47,9 +50,10 @@ workflow {
     FINAL_ASSEMBLY_SUMMARY(CHECK_FINAL_ASSEMBLY.out.metrics.collect())
     FINAL_ASSEMBLY_SUMMARY.out.errors.map { errors ->
         def lines = errors.text.readLines()
-        assert lines.size() == 3
+        assert lines.size() == 4
         assert lines.any { it.startsWith('short\tSKIPPED\tNO_CONTIGS_ABOVE_MIN_LENGTH') }
         assert lines.any { it.startsWith('empty\tSKIPPED\tNO_CONTIGS_ABOVE_MIN_LENGTH') }
+        assert lines.any { it.startsWith('gappy\tSKIPPED\tLOW_CALLED_GENOME_FRACTION') }
         'PASS: batch errors include short and empty assemblies'
     }.view()
 }

@@ -133,6 +133,7 @@ process PREPARE_PHYLOGENY_ALIGNMENT {
     """
     python3 '${checker}' \\
         --alignment '${alignment}' --filtered iqtree_alignment.fasta \\
+        --minimum-called-fraction ${params.phylogeny_min_called_fraction} \\
         --metrics phylogeny_alignment_qc.tsv --report phylogeny_alignment_qc.log
     """
 }

@@ -1,4 +1,7 @@
 nextflow.enable.dsl = 2
+params.ct_reference_size = 1000
+params.min_final_called_fraction = 0.8
+params.quast_min_contig = 500
 params.min_assembly_depth = 10
 params.outdir = 'coverage-test-output'
 params.all_rejected = false

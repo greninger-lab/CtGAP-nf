@@ -29,6 +29,18 @@ if (params.min_assembly_depth instanceof Boolean || !params.min_assembly_depth.t
     error "--min_assembly_depth must be a finite, non-negative number (e.g. --min_assembly_depth 10)"
 }
 
+// Validate completeness, phylogeny, and retention fractions.
+for (name in ['min_final_called_fraction', 'phylogeny_min_called_fraction', 'filter_min_retained_fraction']) {
+    def value = params[name]
+    if (value instanceof Boolean || !value.toString().isDouble() ||
+        !Double.isFinite(value.toString().toDouble()) || value.toString().toDouble() < 0 || value.toString().toDouble() > 1) {
+        error "--${name} must be a finite fraction between 0 and 1"
+    }
+}
+if (!(params.ct_reference_size.toString() ==~ /[1-9][0-9]*/) || !params.ct_reference_size.toString().isInteger()) {
+    error '--ct_reference_size must be a positive integer expected genome size'
+}
+
 // Match the final-assembly gate to QUAST's minimum contig length.
 if (!(params.quast_min_contig.toString() ==~ /[1-9][0-9]*/) || !params.quast_min_contig.toString().isInteger()) {
     error "--quast_min_contig must be a positive integer (default: 500 bp)"
@@ -261,11 +273,16 @@ workflow {
     DENOVO_BOWTIE_ALIGN(ch_scrubbed)
     DENOVO_SAMTOOLS_REF24(DENOVO_BOWTIE_ALIGN.out.sam)
 
+    // Measure depth against one reference for both assembly paths. Reads mapped
+    // to a combined reference set are distributed among homologous genomes.
+    REF_BOWTIE_ALIGN(ch_scrubbed)
+    REF_SAMTOOLS_NAMESORT(REF_BOWTIE_ALIGN.out.sam)
+
     // 4b. Gate de novo assembly on mapped depth before starting Shovill.
     // Stage the helper into task work directories, including remote AWS Batch tasks.
     ch_coverage_checker = Channel.value(file("${projectDir}/bin/check_assembly_coverage.py", checkIfExists: true))
     if (params.mode != 'reference-denovo') {
-        CHECK_DENOVO_COVERAGE(ch_scrubbed.join(DENOVO_SAMTOOLS_REF24.out.coverage), 'denovo', ch_coverage_checker)
+        CHECK_DENOVO_COVERAGE(ch_scrubbed.join(REF_SAMTOOLS_NAMESORT.out.coverage), 'denovo', ch_coverage_checker)
         ch_denovo_eligible = ch_scrubbed.join(CHECK_DENOVO_COVERAGE.out.decision)
             .filter { sample_id, r1, r2, passes -> passes == 'true' }
             .map { sample_id, r1, r2, passes -> tuple(sample_id, r1, r2) }
@@ -316,9 +333,7 @@ workflow {
     // ---- STEP 5: Reference-guided assembly (runs in 'reference-denovo' and 'auto' modes) ----
     if (params.mode == 'reference-denovo' || params.mode == 'auto') {
 
-        // 5a. Align scrubbed reads to specified reference (pre-built bt2 index, name-sorted for bamtofastq)
-        REF_BOWTIE_ALIGN(ch_scrubbed)
-        REF_SAMTOOLS_NAMESORT(REF_BOWTIE_ALIGN.out.sam)
+        // 5a. Reuse the single-reference alignment created for the depth gate.
 
         // 5b. Align scrubbed reads to reference set for coverage stats (pre-built bt2 index)
         REF_BOWTIE_REF24_ALIGN(ch_scrubbed)
