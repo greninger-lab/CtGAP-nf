@@ -630,6 +630,12 @@ Each successfully annotated sample has these files in
 - `<sample>.sorted.bam` and `<sample>.sorted.bam.bai`: coordinate-sorted read
   alignments and index.
 
+Bakta receives `--locus <sample>_contig`, so each annotated sequence is named
+`<sample>_contig_1`, `<sample>_contig_2`, etc. These names appear in Geneious and
+match the nucleotide FASTA and BAM reference names. The `--prefix` option names
+the output files separately. Existing annotation/BAM files retain their old
+names until the annotation and mapping steps are rerun together.
+
 The BAM maps the cleaned, extracted read pairs to all contigs in Bakta's exported
 FASTA, so sequence names and coordinates match the GenBank records. If
 `--subsample` is enabled, mapping uses that same subsampled read set. Import the

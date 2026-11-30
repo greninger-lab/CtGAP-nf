@@ -66,6 +66,7 @@ process BAKTA_ANNOTATE {
         --db ${params.bakta_db} \\
         --output . \\
         --prefix ${sample_id} \\
+        --locus '${sample_id}_contig' \\
         --genus ${params.bakta_genus} \\
         --species ${params.bakta_species} \\
         --gram ${params.bakta_gram} \\

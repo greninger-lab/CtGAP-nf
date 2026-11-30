@@ -50,7 +50,7 @@ process VERIFY_BAM {
     samtools quickcheck '${bam}'
     samtools view -H '${bam}' > header.sam
     samtools idxstats '${bam}' > idxstats.tsv
-    samtools view '${bam}' contig_2 > second_contig.sam
+    samtools view '${bam}' '${sample_id}_contig_2' > second_contig.sam
     python3 - <<'PY'
     from pathlib import Path
     header = Path('header.sam').read_text()
@@ -58,7 +58,7 @@ process VERIFY_BAM {
     fasta_names = [line[1:].split()[0] for line in Path('${fna}').read_text().splitlines() if line.startswith('>')]
     genbank_names = [line.split()[1] for line in Path('${gbk}').read_text().splitlines() if line.startswith('LOCUS')]
     bam_names = [field[3:] for line in header.splitlines() if line.startswith('@SQ') for field in line.split('\\t') if field.startswith('SN:')]
-    assert fasta_names == genbank_names == bam_names == ['contig_1', 'contig_2']
+    assert fasta_names == genbank_names == bam_names == ['${sample_id}_contig_1', '${sample_id}_contig_2']
     assert 'original_' not in header
     stats = [line.split('\\t') for line in Path('idxstats.tsv').read_text().splitlines() if not line.startswith('*')]
     assert all(int(row[1]) == 2000 and int(row[2]) == 6 for row in stats), stats
