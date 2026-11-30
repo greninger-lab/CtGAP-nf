@@ -517,6 +517,15 @@ cannot evaluate an assembly with no contigs meeting its cutoff. The final-assemb
 gate routes such samples to error reports before `QUAST_FINAL`. The HTML report
 is optional; the TSV remains required for assembly selection and reporting.
 
+### IQ-TREE fails with empty command output
+
+The IQ-TREE process prints Augur output and, on failure, IQ-TREE's detailed log
+into Nextflow's captured task logs. Inspect the command output/error in the
+Nextflow failure message or the task's `.command.log`. On AWS Batch, a failed
+task's `iqtree.log` may remain in container scratch and be absent from its S3 work
+directory. For older runs with empty captured output, resume with the latest
+pipeline version to capture the underlying error.
+
 ### Viewing annotated assemblies with reads
 
 Each successfully annotated sample has these files in

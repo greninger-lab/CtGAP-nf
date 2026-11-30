@@ -133,19 +133,33 @@ process IQTREE {
     script:
     """
     # Check if alignment is non-empty and has enough sequences
-    seq_count=\$(grep "^>" ${alignment} 2>/dev/null | wc -l | tr -d ' ')
-    seq_count=\${seq_count:-0}
+    seq_count=\$(awk '/^>/ {n++} END {print n+0}' '${alignment}')
 
     if [ "\$seq_count" -lt 3 ]; then
         echo "WARNING: Alignment has \$seq_count sequences (need >=3 for tree). Skipping." > iqtree.log
         echo "(no_tree)" > ${params.organism}.tree
     else
+        # Preserve diagnostics in Nextflow's captured logs even if the task
+        # fails in scratch and iqtree.log is never copied to the S3 work dir.
+        set +e
         augur tree \\
             --alignment ${alignment} \\
             --output ${params.organism}.tree \\
             --override-default-args \\
             --tree-builder-args="-alrt 1000 -B 1000" \\
             --nthreads ${task.cpus} > iqtree.log 2>&1
+        tree_exit=\$?
+        set -e
+        cat iqtree.log
+        if [ "\$tree_exit" -ne 0 ]; then
+            for diagnostic in *.iqtree.log; do
+                if [ -f "\$diagnostic" ]; then
+                    echo "=== IQ-TREE diagnostic: \$diagnostic ===" >&2
+                    cat "\$diagnostic" >&2
+                fi
+            done
+            exit "\$tree_exit"
+        fi
     fi
     """
 }
