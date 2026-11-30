@@ -180,10 +180,10 @@ workflow {
                 tuple(sample_id, r1_list[0], r2_list[0])
             }
     } else {
-        // Glob-based input: accept both {sample}_R{1,2}.fastq.gz and Illumina _R{1,2}_001.fastq.gz.
+        // Glob-based input: accept _R1/_R2 or _1/_2 mates, with optional _001.
         ch_reads = Channel
-            .fromFilePairs("${params.indir}/*_R{1,2}{,_001}.fastq.gz", size: 2)
-            .ifEmpty { error "No paired FASTQ files found in ${params.indir} matching *_R{1,2}.fastq.gz or *_R{1,2}_001.fastq.gz" }
+            .fromFilePairs("${params.indir}/*_{R,}{1,2}{,_001}.fastq.gz", size: 2)
+            .ifEmpty { error "No paired FASTQ files found in ${params.indir} matching *_R{1,2}.fastq.gz or *_{1,2}.fastq.gz (optionally with _001 before .fastq.gz)" }
             .map { sample_id, reads ->
                 if (reads.size() != 2) {
                     error "Expected paired-end files (R1 and R2) for sample '${sample_id}', but found ${reads.size()} file(s)"

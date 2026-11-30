@@ -130,15 +130,15 @@ nextflow run main.nf --input_csv samples.csv --outdir results/
 
 FASTQ paths in the CSV can be local paths, relative paths, or S3 URIs — Nextflow stages them automatically for each job (including AWS Batch). Only the reference databases and genomes need to be on the shared mount point.
 
-Or use glob-based input. Both `{sample}_R{1,2}.fastq.gz` and Illumina-style
-`{sample}_S##_L###_R{1,2}_001.fastq.gz` filenames are supported, including a mix
-of the two styles in the same directory:
+Or use glob-based input. Both `{sample}_R{1,2}.fastq.gz` and
+`{sample}_{1,2}.fastq.gz` filenames are supported, with optional `_001` before
+`.fastq.gz`, including a mix of styles in the same directory:
 
 ```bash
 nextflow run main.nf --indir /path/to/fastqs/ --outdir results/
 ```
 
-Read-mate suffixes (`_R1`/`_R2`, optionally followed by `_001`) and `.fastq.gz`
+Read-mate suffixes (`_R1`/`_R2` or `_1`/`_2`, optionally followed by `_001`) and `.fastq.gz`
 are always excluded from sample IDs. By default, `--truncate_sample_names true`
 also removes terminal Illumina `_S##` metadata, or `_S##_L###` and everything
 following it (including taxonomic IDs such as `_51291`):
@@ -148,6 +148,7 @@ following it (including taxonomic IDs such as `_51291`):
 | `CHIR-018C_S84_L001_R1_001.fastq.gz` | `CHIR-018C` | `CHIR-018C_S84_L001` |
 | `CHIR-030_S83_L001_R2_001.fastq.gz` | `CHIR-030` | `CHIR-030_S83_L001` |
 | `CHIR_022C_S50_L001_51291_R1.fastq.gz` | `CHIR_022C` | `CHIR_022C_S50_L001_51291` |
+| `CHIR_022C_S50_L001_51291_1.fastq.gz` | `CHIR_022C` | `CHIR_022C_S50_L001_51291` |
 | `V402426844_R1.fastq.gz` | `V402426844` | `V402426844` |
 
 This applies only to glob-based input; CSV sample IDs are used as provided.
@@ -199,7 +200,7 @@ All parameters can be set via command line (`--param value`) or in `nextflow.con
 | Parameter | Default | Description |
 |---|---|---|
 | `--input_csv` | `null` | CSV samplesheet (columns: `sample`, `fastq_1`, `fastq_2`) |
-| `--indir` | `../input` | Directory with `*_R{1,2}.fastq.gz` or `*_R{1,2}_001.fastq.gz` files (used if no CSV) |
+| `--indir` | `../input` | Directory with `*_R{1,2}.fastq.gz` or `*_{1,2}.fastq.gz` files, optionally with `_001` before `.fastq.gz` (used if no CSV) |
 | `--outdir` | `../output` | Output directory |
 | `--mode` | `auto` | Assembly mode: `auto`, `denovo`, or `reference-denovo` |
 | `--organism` | `ct` | Organism code |
