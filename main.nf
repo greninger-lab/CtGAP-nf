@@ -104,6 +104,7 @@ include { COLLATE_BLAST            } from './modules/local/blast_typing'
 include { MLST                     } from './modules/local/mlst'
 include { COLLATE_MLST             } from './modules/local/mlst'
 include { SKA_ALIGNMENT            } from './modules/local/phylogeny'
+include { PREPARE_PHYLOGENY_ALIGNMENT } from './modules/local/phylogeny'
 include { IQTREE                   } from './modules/local/phylogeny'
 include { CT_MASH_DIST             } from './modules/local/ct_typing'
 include { CT_FASTANI               } from './modules/local/ct_typing'
@@ -476,7 +477,9 @@ workflow {
         .collect()
 
     SKA_ALIGNMENT(ch_assemblies_for_tree)
-    IQTREE(SKA_ALIGNMENT.out.alignment)
+    ch_phylogeny_checker = Channel.value(file("${projectDir}/bin/prepare_phylogeny_alignment.py", checkIfExists: true))
+    PREPARE_PHYLOGENY_ALIGNMENT(SKA_ALIGNMENT.out.alignment, ch_phylogeny_checker)
+    IQTREE(PREPARE_PHYLOGENY_ALIGNMENT.out.alignment)
 
     // ---- STEP 8: CT Typing (optional) ----
     if (params.ct_typing_enabled) {

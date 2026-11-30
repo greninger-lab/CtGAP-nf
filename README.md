@@ -415,7 +415,7 @@ De novo assembly is preferred in ties or close calls (within 2 points), as it in
 | 6b | `FILTER_INDEX_ASSEMBLY` → `FILTER_MINIMAP2_ALIGN` → `FILTER_APPLY_CONTIGS` | Remove non-Ct contigs (optional) |
 | 6c | `QUAST_FINAL` | QUAST on final (post-selection, post-filter) assembly for accurate report metrics |
 | 6c (gate) | `CHECK_FINAL_ASSEMBLY`, `FINAL_ASSEMBLY_SUMMARY` | Check final contig lengths before QUAST; report rejected samples |
-| 7 | `BLAST_OMPA`, `MLST`, `SKA_ALIGNMENT`, `IQTREE` | Typing + phylogenetics |
+| 7 | `BLAST_OMPA`, `MLST`, `SKA_ALIGNMENT`, `PREPARE_PHYLOGENY_ALIGNMENT`, `IQTREE` | Typing + phylogenetics with alignment QC |
 | 8 | `CT_MASH_DIST`, `CT_FASTANI`, `CT_ASSIGN` | Ct strain typing (optional) |
 | 9 | `PLASMID_BOWTIE_ALIGN` → `PLASMID_SAMTOOLS_SORT`, `EXTRACT_PLASMID_READS`, `UNICYCLER_PLASMID`, `ANALYZE_PLASMID`, `REORIENT_PLASMID`, `BLAST_PLASMID`, `MLST_PLASMID`, `PLASMID_REPORT` | Dedicated plasmid assembly |
 | 10 | `CHECK_ANNOTATION_COVERAGE`, `BAKTA_ANNOTATE`, `ANNOTATION_SUMMARY` | Genome annotation (optional, coverage-gated) |
@@ -517,6 +517,19 @@ cannot evaluate an assembly with no contigs meeting its cutoff. The final-assemb
 gate routes such samples to error reports before `QUAST_FINAL`. The HTML report
 is optional; the TSV remains required for assembly selection and reporting.
 
+### Phylogeny alignment quality checks
+
+Before IQ-TREE runs, alignment rows containing no called A/C/G/T bases are
+excluded. IQ-TREE rejects sequences made entirely of gaps or missing data.
+Rows with some called bases are retained; those with more than 50% missing or
+ambiguous bases are flagged for review. Exclusion affects tree construction only.
+
+The `tree/` directory contains the original `ska_alignment.fasta`, the filtered
+`iqtree_alignment.fasta`, and per-sequence metrics in `phylogeny_alignment_qc.tsv`
+with a readable `phylogeny_alignment_qc.log`. If fewer than four usable sequences
+remain, bootstrap-supported tree building is skipped and the existing `(no_tree)`
+placeholder is written.
+
 ### IQ-TREE fails with empty command output
 
 The IQ-TREE process prints Augur output and, on failure, IQ-TREE's detailed log
@@ -569,6 +582,8 @@ nextflow run tests/annotation_summary.nf --annotated true --outdir annotation-su
 nextflow run tests/annotation_mapping.nf -c tests/annotation_mapping.config --outdir annotation-mapping-test-output
 nextflow run tests/annotation_mapping.nf -c tests/annotation_mapping.config --all_rejected true --outdir annotation-mapping-test-empty-output
 nextflow run tests/annotation_mapping.nf -c tests/annotation_mapping.config --annotation_enabled false --outdir annotation-mapping-test-disabled-output
+nextflow run tests/phylogeny_qc.nf -c tests/phylogeny_qc.config --outdir phylogeny-qc-test-output
+nextflow run tests/phylogeny_qc.nf -c tests/phylogeny_qc.config --too_few true --outdir phylogeny-qc-test-skipped-output
 ```
 
 The final-assembly routing configuration uses a QUAST stand-in to verify that
@@ -576,3 +591,5 @@ short and empty assemblies never reach QUAST or normal method summaries.
 The annotation mapping tests require local Bowtie2 and samtools. They use a Bakta
 stand-in that renames contigs, then verify real indexed BAMs against those exported
 sequences and GenBank names, including reads on the second contig.
+The phylogeny QC tests require local `iqtree2` and run the real tree builder after
+excluding all-missing sequences, including the minimum-taxon skip path.

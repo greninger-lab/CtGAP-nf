@@ -107,13 +107,37 @@ process SKA_ALIGNMENT {
 
 /*
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    IQTREE - Build phylogenetic tree from SKA alignment
+    PREPARE_PHYLOGENY_ALIGNMENT - Exclude rows without called bases
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    Equivalent to Snakemake rule: tree (7-typing.smk)
-    Uses augur tree (IQ-TREE backend) with bootstrap support.
+    Keep usable rows and report excluded or sparse sequences before IQ-TREE.
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
 
+process PREPARE_PHYLOGENY_ALIGNMENT {
+    tag 'alignment_qc'
+    label 'process_low'
+    container "quay.io/biocontainers/pandas:2.2.1"
+
+    publishDir "${params.outdir}/tree", mode: 'copy'
+
+    input:
+    path alignment
+    path checker
+
+    output:
+    path 'iqtree_alignment.fasta', emit: alignment
+    path 'phylogeny_alignment_qc.tsv', emit: metrics
+    path 'phylogeny_alignment_qc.log', emit: log
+
+    script:
+    """
+    python3 '${checker}' \\
+        --alignment '${alignment}' --filtered iqtree_alignment.fasta \\
+        --metrics phylogeny_alignment_qc.tsv --report phylogeny_alignment_qc.log
+    """
+}
+
+/* Build a bootstrap-supported tree with the Augur IQ-TREE backend. */
 process IQTREE {
     tag "phylogeny"
     label 'process_medium'
@@ -135,8 +159,8 @@ process IQTREE {
     # Check if alignment is non-empty and has enough sequences
     seq_count=\$(awk '/^>/ {n++} END {print n+0}' '${alignment}')
 
-    if [ "\$seq_count" -lt 3 ]; then
-        echo "WARNING: Alignment has \$seq_count sequences (need >=3 for tree). Skipping." > iqtree.log
+    if [ "\$seq_count" -lt 4 ]; then
+        echo "WARNING: Alignment has \$seq_count usable sequences (need >=4 for bootstrap-supported tree). Skipping." > iqtree.log
         echo "(no_tree)" > ${params.organism}.tree
     else
         # Preserve diagnostics in Nextflow's captured logs even if the task
