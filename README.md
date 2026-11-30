@@ -517,6 +517,22 @@ cannot evaluate an assembly with no contigs meeting its cutoff. The final-assemb
 gate routes such samples to error reports before `QUAST_FINAL`. The HTML report
 is optional; the TSV remains required for assembly selection and reporting.
 
+### Viewing annotated assemblies with reads
+
+Each successfully annotated sample has these files in
+`<outdir>/<sample>/annotation/`:
+
+- `<sample>.gbff`: GenBank annotations.
+- `<sample>.fna`: the nucleotide sequences exported by Bakta.
+- `<sample>.sorted.bam` and `<sample>.sorted.bam.bai`: coordinate-sorted read
+  alignments and index.
+
+The BAM maps the cleaned, extracted read pairs to all contigs in Bakta's exported
+FASTA, so sequence names and coordinates match the GenBank records. If
+`--subsample` is enabled, mapping uses that same subsampled read set. Import the
+GenBank file in Geneious, then import the BAM against those annotated reference
+sequences. Samples that do not qualify for annotation do not receive these BAMs.
+
 ### No samples qualify for annotation
 
 When annotation is enabled but no samples pass its coverage threshold, the
@@ -541,7 +557,13 @@ nextflow run tests/final_assembly_routing.nf -c tests/final_assembly_routing.con
 nextflow run tests/final_assembly_routing.nf -c tests/final_assembly_routing.config --all_rejected true --outdir final-assembly-test-empty-output
 nextflow run tests/annotation_summary.nf --outdir annotation-summary-test-empty-output
 nextflow run tests/annotation_summary.nf --annotated true --outdir annotation-summary-test-output
+nextflow run tests/annotation_mapping.nf -c tests/annotation_mapping.config --outdir annotation-mapping-test-output
+nextflow run tests/annotation_mapping.nf -c tests/annotation_mapping.config --all_rejected true --outdir annotation-mapping-test-empty-output
+nextflow run tests/annotation_mapping.nf -c tests/annotation_mapping.config --annotation_enabled false --outdir annotation-mapping-test-disabled-output
 ```
 
 The final-assembly routing configuration uses a QUAST stand-in to verify that
 short and empty assemblies never reach QUAST or normal method summaries.
+The annotation mapping tests require local Bowtie2 and samtools. They use a Bakta
+stand-in that renames contigs, then verify real indexed BAMs against those exported
+sequences and GenBank names, including reads on the second contig.

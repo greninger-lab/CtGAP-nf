@@ -123,6 +123,7 @@ include { CHECK_ANNOTATION_COVERAGE } from './modules/local/annotate'
 include { BAKTA_ANNOTATE           } from './modules/local/annotate'
 include { ANNOTATION_SUMMARY       } from './modules/local/annotate'
 include { ANNOTATION_COVERAGE_CHECK } from './modules/local/annotate'
+include { ANNOTATION_BOWTIE_ALIGN; ANNOTATION_SAMTOOLS_SORT } from './modules/local/annotation_mapping'
 include { MIXED_EXTRACT_MAIN_CONTIG } from './modules/local/mixed_detection'
 include { MIXED_BOWTIE_INDEX       } from './modules/local/mixed_detection'
 include { MIXED_BOWTIE_ALIGN       } from './modules/local/mixed_detection'
@@ -564,6 +565,12 @@ workflow {
             .join(ch_passing)
 
         BAKTA_ANNOTATE(ch_for_bakta)
+
+        // Bakta may rename contigs; use its exported nucleotide FASTA so BAM
+        // reference names and coordinates match the GenBank annotation.
+        ch_annotation_mapping = BAKTA_ANNOTATE.out.fna.join(ch_scrubbed)
+        ANNOTATION_BOWTIE_ALIGN(ch_annotation_mapping)
+        ANNOTATION_SAMTOOLS_SORT(ANNOTATION_BOWTIE_ALIGN.out.aligned)
 
         // Generate coverage check TSV for all samples
         ch_quast_for_cov = QUAST_FINAL.out.report

@@ -52,6 +52,7 @@ process BAKTA_ANNOTATE {
     output:
     tuple val(sample_id), path("${sample_id}.gff3"),  emit: gff
     tuple val(sample_id), path("${sample_id}.gbff"),  emit: gbk
+    tuple val(sample_id), path("${sample_id}.fna"),   emit: fna
     tuple val(sample_id), path("${sample_id}.faa"),   emit: faa
     tuple val(sample_id), path("${sample_id}.ffn"),   emit: ffn
     tuple val(sample_id), path("${sample_id}.tsv"),   emit: tsv
