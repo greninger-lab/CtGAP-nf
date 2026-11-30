@@ -449,7 +449,9 @@ workflow {
         .map { sample_id, assembly, passes -> tuple(sample_id, assembly) }
     FINAL_ASSEMBLY_SUMMARY(CHECK_FINAL_ASSEMBLY.out.metrics.collect())
 
-    // Normal reports and summaries should include only samples passing final assembly QC.
+    // Preserve all candidate methods for the all-input report before filtering.
+    ch_candidate_methods = ch_method_files
+    // Normal genome reports should include only samples passing final assembly QC.
     ch_valid_methods = ch_method_files
         .map { method -> tuple(method.name.toString().replace('.method.txt', ''), method) }
         .join(ch_final_assembly.map { sample_id, assembly -> tuple(sample_id) })
@@ -687,6 +689,7 @@ workflow {
         .join(BLAST_PLASMID.out.blast)
         .join(MLST_PLASMID.out.mlst)
         .join(FASTP_QC.out.reports.map { sample_id, html, json -> tuple(sample_id, json) })
+        .join(FASTP.out.stats)
         .join(KRAKEN2_CLASSIFY.out.results.map { sample_id, k2, report -> tuple(sample_id, report) })
         .join(DENOVO_SAMTOOLS_REF24.out.coverage)
         .join(ch_annotation_per_sample)
@@ -704,41 +707,60 @@ workflow {
         .join(ch_report_base)
         .map { sample_id, method_file, assembly, quast, blast_p, blast_s,
                mlst_gen, mlst_ct, plasmid_analysis, plasmid_blast, plasmid_mlst,
-               fastp_json, kraken_report, coverage, annotation_txt, mixed_summary,
+               fastp_json, trim_json, kraken_report, coverage, annotation_txt, mixed_summary,
                ct_typing_csv ->
             tuple(sample_id, assembly, method_file, quast, blast_p, blast_s,
                   mlst_gen, mlst_ct, plasmid_analysis, plasmid_blast, plasmid_mlst,
-                  fastp_json, kraken_report, coverage, annotation_txt, mixed_summary,
+                  fastp_json, trim_json, kraken_report, coverage, annotation_txt, mixed_summary,
                   ct_typing_csv)
         }
 
     COMPREHENSIVE_REPORT(ch_report_input)
 
-    // ---- STEP 13: Summary CSV and Batch Summary ----
-    // Collect inputs for summary CSV
-    ch_all_methods = ch_method_files.collect()
-    ch_all_quast = QUAST_FINAL.out.report
-        .map { sample_id, report -> report }
-        .collect()
-    ch_all_blast_tabs = BLAST_OMPA.out.primary
-        .map { sample_id, tab -> tab }
-        .collect()
-    ch_all_mlst_ct = MLST.out.ct
-        .map { sample_id, txt -> txt }
-        .collect()
-    ch_all_plasmid_analyses = ANALYZE_PLASMID.out.analysis
-        .map { sample_id, txt -> txt }
-        .collect()
-
+    // ---- STEP 13: All-input summary CSV and Batch Summary ----
+    // Keep sample IDs attached to each output. Numbered staging directories avoid
+    // collisions (e.g. de novo and single-reference flagstat share a filename).
+    ch_summary_records = FASTP.out.stats.map { id, f -> tuple(id, 'trim', f) }
+        .mix(EXTRACT_CHLAMYDIALES.out.counts.map { id, f -> tuple(id, 'scrub', f) })
+        .mix(FASTP_QC.out.reports.map { id, html, json -> tuple(id, 'analysis', json) })
+        .mix(DENOVO_SAMTOOLS_REF24.out.coverage.map { id, f -> tuple(id, 'denovo_coverage', f) })
+        .mix(DENOVO_SAMTOOLS_REF24.out.flagstat.map { id, f -> tuple(id, 'denovo_flagstat', f) })
+        .mix(REF_SAMTOOLS_NAMESORT.out.coverage.map { id, f -> tuple(id, 'ref_coverage', f) })
+        .mix(REF_SAMTOOLS_NAMESORT.out.flagstat.map { id, f -> tuple(id, 'ref_flagstat', f) })
+        .mix(ch_denovo_checks.mix(ch_ref_checks).map { f ->
+            tuple(f.name.toString().replaceFirst(/\.(denovo|reference-denovo)\.coverage_check\.tsv$/, ''), 'gate', f)
+        })
+        .mix(CHECK_FINAL_ASSEMBLY.out.metrics.map { f ->
+            tuple(f.name.toString().replaceFirst(/\.final_assembly_check\.tsv$/, ''), 'final', f)
+        })
+        .mix(ch_candidate_methods.map { f -> tuple(f.name.toString().replaceFirst(/\.method\.txt$/, ''), 'method', f) })
+        .mix(QUAST_FINAL.out.report.map { id, f -> tuple(id, 'quast', f) })
+        .mix(BLAST_OMPA.out.primary.map { id, f -> tuple(id, 'blast', f) })
+        .mix(MLST.out.ct.map { id, f -> tuple(id, 'mlst', f) })
+        .mix(ANALYZE_PLASMID.out.analysis.map { id, f -> tuple(id, 'plasmid', f) })
+        .mix(PREPARE_PHYLOGENY_ALIGNMENT.out.metrics.map { f -> tuple('', 'phylogeny', f) })
+        .mix(IQTREE.out.tree.map { f -> tuple('', 'tree', f) })
+    if (params.assembly_filter_enabled) {
+        ch_summary_records = ch_summary_records.mix(FILTER_APPLY_CONTIGS.out.report.map { f ->
+            tuple(f.name.toString().replaceFirst(/\.filter_report\.txt$/, ''), 'filter', f)
+        })
+    }
+    if (params.annotation_enabled) {
+        ch_summary_records = ch_summary_records
+            .mix(CHECK_ANNOTATION_COVERAGE.out.metrics.map { id, f -> tuple(id, 'annotation_check', f) })
+            .mix(BAKTA_ANNOTATE.out.txt.map { id, f -> tuple(id, 'annotation', f) })
+    }
+    ch_summary_bundle = ch_summary_records.collect(flat: false).map { records ->
+        tuple(records.collect { [sample: it[0], kind: it[1]] }, records.collect { it[2] })
+    }
+    ch_summary_helper = Channel.value(file("${projectDir}/bin/create_sample_summary.py", checkIfExists: true))
     SUMMARY_CSV(
-        ch_all_methods,
-        ch_all_quast,
-        ch_all_blast_tabs,
-        ch_all_mlst_ct,
-        ch_all_plasmid_analyses
+        ch_reads.map { id, r1, r2 -> id }.collect(),
+        ch_summary_bundle,
+        ch_summary_helper,
+        [mode: params.mode, annotation_enabled: params.annotation_enabled]
     )
-
-    BATCH_SUMMARY(SUMMARY_CSV.out.csv)
+    BATCH_SUMMARY(SUMMARY_CSV.out.csv, ch_summary_helper)
 
     // ---- STEP 14: Reorganize output ----
     ch_all_pdfs = COMPREHENSIVE_REPORT.out.pdf

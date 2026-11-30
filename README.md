@@ -336,7 +336,8 @@ structural accuracy or unique genome coverage; duplicated sequence can inflate i
 
 Samples failing length or completeness are skipped before `QUAST_FINAL`, typing,
 annotation, mixed detection, and plasmid analysis. They are excluded from normal
-genome reports and successful-sample summaries; passing samples continue.
+genome reports; passing samples continue. The master sample summary retains
+every input sample, including those rejected at either assembly gate.
 The rejected assembly and its filtering report remain available for investigation.
 
 - `01_per_sample/{sample}/{sample}.final_assembly_error.txt`: per-sample error report.
@@ -347,6 +348,47 @@ The rejected assembly and its filtering report remain available for investigatio
 - `reports/assembly_checks/`: individual check TSVs.
 
 These error reports are published even if every final assembly is rejected.
+
+### Complete per-sample summary
+
+`02_reports/summaries/ctgap_all_samples.csv` contains one row per input sample,
+including skipped samples. The same CSV is available as
+`reports/ctgap_all_samples_summary.csv`. It combines:
+
+- Raw and trimmed read counts from initial fastp, Chlamydiales-extracted
+  (scrubbed) counts before subsampling, and analysis counts after subsampling.
+  All counts are **individual reads (R1 + R2)**, not pairs.
+- Mapping counts, mean depth (x), and covered reference bases (%) for the
+  combined reference set used by the de novo reporting path and the single
+  reference used by both assembly depth gates. These measure read-to-reference
+  mapping, not read-to-assembly mapping. The reference-set total mapped count
+  is separate from the mapped count/depth/breadth of its highest-depth reference.
+- Selected assembly method, length, contig count, N50, GC%, called bases,
+  eligible called genome percentage, Ns%, and filtering outcome/retention.
+- Assembly gate and final QC statuses/reasons, actual phylogeny inclusion or
+  exclusion, alignment called percentage, annotation status, and existing
+  genotype, MLST and plasmid results.
+
+Blank cells mean unavailable; measured zeros remain zero. For rejected final
+candidates, length and contigs describe the checked FASTA; final QUAST metrics
+are available only for passing samples. Called genome percentage can exceed
+100% with duplicated sequence or insertions. `TREE_SKIPPED` means alignment QC
+passed but no tree was generated; it does not claim tree inclusion.
+
+`02_reports/summaries/ctgap_summary_columns.txt` explains the columns and units.
+`02_reports/summaries/batch_summary.txt` summarizes QC/tree outcomes and lists
+samples requiring review. These reports publish independently of downstream
+assembly results, including when every assembly is rejected. They are produced
+when the reporting inputs finish; an aborted run cannot guarantee a final report.
+
+To validate reporting locally with small synthetic fixtures:
+
+```bash
+python3 -m unittest discover -s tests -p 'test_*.py'
+nextflow -C tests/sample_summary.config run tests/sample_summary.nf --outdir summary-test-output
+nextflow -C tests/sample_summary.config run tests/sample_summary.nf --all_rejected true --outdir summary-test-rejected-output
+```
+
 Successful final QUAST outputs, including `quast.log`, are published under
 `{outdir}/{sample}/final/assembly_statistics/`.
 When resuming an older run under stricter QC, use a fresh `--outdir` with the same

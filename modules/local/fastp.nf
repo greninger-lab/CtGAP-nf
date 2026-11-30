@@ -26,6 +26,7 @@ process FASTP {
     tuple val(sample_id), path("${sample_id}_trim_R1.fastq.gz"), path("${sample_id}_trim_R2.fastq.gz"), emit: reads
     path "${sample_id}.html",                                                                            emit: html
     path "${sample_id}.json",                                                                            emit: json
+    tuple val(sample_id), path("${sample_id}.json"), emit: stats
     path "trim.${sample_id}.status.txt",                                                                 emit: status
 
     script:

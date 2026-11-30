@@ -32,6 +32,7 @@ process COMPREHENSIVE_REPORT {
           path(plasmid_blast),
           path(plasmid_mlst),
           path(fastp_json),
+          path(trim_json),
           path(kraken_report),
           path(coverage_tsv),
           path(annotation_txt),
@@ -296,6 +297,10 @@ process COMPREHENSIVE_REPORT {
     mlst_chlam = parse_mlst("${mlst_chlamydiales}")
     mlst_ct = parse_mlst("${mlst_ct}")
     fastp = parse_fastp("${fastp_json}")
+    trim = parse_fastp("${trim_json}")
+    fastp["analysis_reads"] = fastp.get("raw_reads", 0)
+    fastp["raw_reads"] = trim.get("raw_reads", 0)
+    fastp["trimmed_reads"] = trim.get("filtered_reads", 0)
     kraken = parse_kraken("${kraken_report}")
     coverage = parse_coverage("${coverage_tsv}")
     plasmid = parse_plasmid_analysis("${plasmid_analysis}")
@@ -485,10 +490,12 @@ process COMPREHENSIVE_REPORT {
         if fastp:
             elements.append(Paragraph("Read Statistics", subsection_style))
             raw = fastp.get("raw_reads", 0)
-            filt = fastp.get("filtered_reads", 0)
+            filt = fastp.get("analysis_reads", 0)
             retention = 100 * filt / max(raw, 1)
-            qcd = [["Metric", "Value"], ["Raw Reads", f"{raw:,}"], ["Filtered Reads", f"{filt:,}"],
-                   ["Retention Rate", f"{retention:.1f}%"], ["Q30 Rate", f"{100*fastp.get('q30_rate', 0):.1f}%"],
+            qcd = [["Metric", "Value"], ["Raw Reads", f"{raw:,}"],
+                   ["Trimmed Reads", f"{fastp.get('trimmed_reads', 0):,}"],
+                   ["Analysis Reads (after scrub/subsample)", f"{filt:,}"],
+                   ["Raw-to-analysis Retention", f"{retention:.1f}%"], ["Q30 Rate", f"{100*fastp.get('q30_rate', 0):.1f}%"],
                    ["GC Content", f"{100*fastp.get('gc_content', 0):.1f}%"]]
             qct = Table(qcd, colWidths=[2.5*inch, 2.5*inch])
             qct.setStyle(TableStyle([('FONTNAME', (0,0), (-1,0), 'Helvetica-Bold'),
@@ -618,243 +625,56 @@ process COMPREHENSIVE_REPORT {
 process SUMMARY_CSV {
     tag "all_samples"
     label 'process_low'
-
     container "quay.io/biocontainers/pandas:2.2.1"
 
     publishDir "${params.outdir}/reports", mode: 'copy'
+    publishDir "${params.outdir}/02_reports/summaries", mode: 'copy', saveAs: { name ->
+        name == 'ctgap_all_samples_summary.csv' ? 'ctgap_all_samples.csv' : name
+    }
 
     input:
-    path ('methods/*')
-    path ('quast_reports/*')
-    path ('blast_tabs/*')
-    path ('mlst_ct/*')
-    path ('plasmid_analyses/*')
+    val samples
+    tuple val(records), path(metric_files, stageAs: 'metrics/????/*')
+    path summary_helper
+    val settings
 
     output:
     path "ctgap_all_samples_summary.csv", emit: csv
+    path "ctgap_summary_columns.txt", emit: columns
 
     script:
+    def staged = metric_files instanceof List ? metric_files : [metric_files]
+    def manifest = groovy.json.JsonOutput.toJson([
+        samples: samples,
+        records: records.withIndex().collect { record, i -> record + [path: staged[i].toString()] },
+        mode: settings.mode,
+        annotation_enabled: settings.annotation_enabled
+    ])
     """
-    #!/usr/bin/env python3
-    import csv
-    import re
-    import os
-    from pathlib import Path
-
-    rows = []
-
-    # Index all files by sample name for efficient lookup
-    def find_file_for_sample(directory, sample, extensions=None):
-        # Find a file matching sample name in directory
-        for f in Path(directory).glob("*"):
-            fname = f.name
-            if sample in fname:
-                if extensions is None or any(fname.endswith(ext) for ext in extensions):
-                    return f
-        return None
-
-    # Build sample list from method files
-    for method_file in sorted(Path("methods").glob("*.method.txt")):
-        sample = method_file.stem.replace(".method", "")
-        row = {"sample": sample}
-
-        # 1. Assembly method
-        row["assembly_method"] = method_file.read_text().strip()
-
-        # 2. QUAST metrics - find report matching this sample
-        row["total_length"] = ""
-        row["num_contigs"] = ""
-        row["n50"] = ""
-        row["gc_percent"] = ""
-        qf = find_file_for_sample("quast_reports", sample, [".tsv"])
-        if qf is None:
-            # Fallback: if only one report per sample, files may just be report.tsv
-            # Try all files
-            for candidate in Path("quast_reports").glob("*"):
-                qf = candidate
-                break
-        if qf and qf.exists():
-            with open(qf) as f:
-                for line in f:
-                    parts = line.strip().split("\\t")
-                    if len(parts) >= 2:
-                        key, val = parts[0], parts[1]
-                        if key == "Total length":
-                            row["total_length"] = val.replace(",", "")
-                        elif key == "# contigs":
-                            row["num_contigs"] = val
-                        elif key == "N50":
-                            row["n50"] = val.replace(",", "")
-                        elif key == "GC (%)":
-                            row["gc_percent"] = val
-
-        # 3. ompA genotype - find BLAST tab matching this sample
-        row["genotype"] = ""
-        row["genotype_identity"] = ""
-        bf = find_file_for_sample("blast_tabs", sample, [".tab"])
-        if bf and bf.exists() and bf.stat().st_size > 0:
-            with open(bf) as f:
-                lines = [l for l in f.readlines() if l.strip()]
-                if lines:
-                    best = sorted(lines, key=lambda x: float(x.split("\\t")[11]) if len(x.split("\\t")) > 11 else 0, reverse=True)[0]
-                    fields = best.strip().split("\\t")
-                    if len(fields) >= 3:
-                        m = re.match(r"([A-Za-z]+)_", fields[1])
-                        if m:
-                            row["genotype"] = m.group(1)
-                        row["genotype_identity"] = fields[2]
-
-        # 4. MLST - find MLST result matching this sample
-        row["mlst_st"] = ""
-        mf = find_file_for_sample("mlst_ct", sample, [".txt"])
-        if mf and mf.exists() and mf.stat().st_size > 0:
-            with open(mf) as f:
-                lines = [l.strip() for l in f if l.strip()]
-                if len(lines) > 1:
-                    fields = lines[1].split("\\t")
-                    if len(fields) >= 2 and fields[1] not in ["-", "NA", "ST"]:
-                        row["mlst_st"] = f"ST{fields[1]}" if not fields[1].startswith("ST") else fields[1]
-
-        # 5. Plasmid - find analysis matching this sample
-        row["plasmid_status"] = "Unknown"
-        row["plasmid_length"] = ""
-        pf = find_file_for_sample("plasmid_analyses", sample, [".txt"])
-        if pf and pf.exists():
-            content = pf.read_text()
-            if "CT PLASMID DETECTED" in content:
-                row["plasmid_status"] = "DETECTED"
-                m = re.search(r"Length:\\s*(\\d+)", content)
-                if m:
-                    row["plasmid_length"] = m.group(1)
-            elif "NO PLASMID DETECTED" in content:
-                row["plasmid_status"] = "NOT_DETECTED"
-            elif "NO VALID CT PLASMID" in content:
-                row["plasmid_status"] = "NO_VALID"
-
-        rows.append(row)
-
-    fieldnames = [
-        "sample", "genotype", "genotype_identity", "mlst_st",
-        "assembly_method", "total_length", "num_contigs", "n50", "gc_percent",
-        "plasmid_status", "plasmid_length"
-    ]
-
-    with open("ctgap_all_samples_summary.csv", "w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=fieldnames, extrasaction='ignore')
-        writer.writeheader()
-        writer.writerows(sorted(rows, key=lambda x: x["sample"]))
+    cat > summary_manifest.json <<'CTGAP_MANIFEST'
+    ${manifest}
+    CTGAP_MANIFEST
+    python3 '${summary_helper}' --manifest summary_manifest.json
     """
 }
 
-/*
- * Batch summary text report
- * Equivalent to Snakemake rule: create_batch_summary
- */
+/* Human-readable batch totals and samples needing review, parsed by CSV header. */
 process BATCH_SUMMARY {
     tag "all_samples"
     label 'process_low'
-
     container "quay.io/biocontainers/pandas:2.2.1"
-
     publishDir "${params.outdir}/reports", mode: 'copy'
+    publishDir "${params.outdir}/02_reports/summaries", mode: 'copy', saveAs: { 'batch_summary.txt' }
 
     input:
     path summary_csv
+    path summary_helper
 
     output:
     path "ctgap_batch_summary.txt", emit: report
 
     script:
     """
-    total=\$(tail -n +2 ${summary_csv} | wc -l | tr -d ' ')
-
-    cat > ctgap_batch_summary.txt << ENDHEADER
-======================================================================
-CtGAP-nf BATCH ANALYSIS SUMMARY
-======================================================================
-Generated: \$(date '+%Y-%m-%d %H:%M:%S')
-Total samples: \$total
-
-----------------------------------------
-GENOTYPE DISTRIBUTION
-----------------------------------------
-ENDHEADER
-
-    # Genotype distribution (column 2)
-    tail -n +2 ${summary_csv} | awk -F',' '{print \$2}' | grep -v '^\$' | sort | uniq -c | sort -rn | while read count geno; do
-        pct=\$(awk -v c="\$count" -v t="\$total" 'BEGIN {printf "%.1f", (c / t) * 100}')
-        echo "  \$geno: \$count samples (\${pct}%)" >> ctgap_batch_summary.txt
-    done
-
-    cat >> ctgap_batch_summary.txt << ENDMETHOD
-
-----------------------------------------
-ASSEMBLY METHOD SELECTION
-----------------------------------------
-ENDMETHOD
-
-    # Assembly method distribution (column 5)
-    tail -n +2 ${summary_csv} | awk -F',' '{print \$5}' | grep -v '^\$' | sort | uniq -c | sort -rn | while read count method; do
-        pct=\$(awk -v c="\$count" -v t="\$total" 'BEGIN {printf "%.1f", (c / t) * 100}')
-        echo "  \$method: \$count samples (\${pct}%)" >> ctgap_batch_summary.txt
-    done
-
-    cat >> ctgap_batch_summary.txt << ENDPLASMID
-
-----------------------------------------
-PLASMID DETECTION
-----------------------------------------
-ENDPLASMID
-
-    # Plasmid status distribution (column 10)
-    tail -n +2 ${summary_csv} | awk -F',' '{print \$10}' | grep -v '^\$' | sort | uniq -c | sort -rn | while read count status; do
-        pct=\$(awk -v c="\$count" -v t="\$total" 'BEGIN {printf "%.1f", (c / t) * 100}')
-        echo "  \$status: \$count samples (\${pct}%)" >> ctgap_batch_summary.txt
-    done
-
-    cat >> ctgap_batch_summary.txt << ENDQUALITY
-
-----------------------------------------
-ASSEMBLY QUALITY METRICS
-----------------------------------------
-ENDQUALITY
-
-    # Total length stats (column 6)
-    lengths=\$(tail -n +2 ${summary_csv} | awk -F',' '\$6 ~ /^[0-9]+\$/ {print \$6}' | sort -n)
-    if [ -n "\$lengths" ]; then
-        len_min=\$(echo "\$lengths" | head -1)
-        len_max=\$(echo "\$lengths" | tail -1)
-        len_count=\$(echo "\$lengths" | wc -l | tr -d ' ')
-        len_median=\$(echo "\$lengths" | sed -n "\$((len_count / 2 + 1))p")
-        echo "  Total length: \$len_min - \$len_max bp (median: \$len_median)" >> ctgap_batch_summary.txt
-    fi
-
-    # N50 stats (column 8)
-    n50s=\$(tail -n +2 ${summary_csv} | awk -F',' '\$8 ~ /^[0-9]+\$/ {print \$8}' | sort -n)
-    if [ -n "\$n50s" ]; then
-        n50_min=\$(echo "\$n50s" | head -1)
-        n50_max=\$(echo "\$n50s" | tail -1)
-        n50_count=\$(echo "\$n50s" | wc -l | tr -d ' ')
-        n50_median=\$(echo "\$n50s" | sed -n "\$((n50_count / 2 + 1))p")
-        echo "  N50: \$n50_min - \$n50_max bp (median: \$n50_median)" >> ctgap_batch_summary.txt
-    fi
-
-    # Contig count stats (column 7)
-    contigs=\$(tail -n +2 ${summary_csv} | awk -F',' '\$7 ~ /^[0-9]+\$/ {print \$7}' | sort -n)
-    if [ -n "\$contigs" ]; then
-        c_min=\$(echo "\$contigs" | head -1)
-        c_max=\$(echo "\$contigs" | tail -1)
-        c_count=\$(echo "\$contigs" | wc -l | tr -d ' ')
-        c_median=\$(echo "\$contigs" | sed -n "\$((c_count / 2 + 1))p")
-        echo "  Contigs: \$c_min - \$c_max (median: \$c_median)" >> ctgap_batch_summary.txt
-    fi
-
-    cat >> ctgap_batch_summary.txt << ENDFOOTER
-
-======================================================================
-For detailed per-sample reports, see individual PDF reports.
-For full data, see: ctgap_all_samples_summary.csv
-======================================================================
-ENDFOOTER
+    python3 '${summary_helper}' --batch-from-csv '${summary_csv}'
     """
 }

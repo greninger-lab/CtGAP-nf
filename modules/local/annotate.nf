@@ -18,6 +18,7 @@ process CHECK_ANNOTATION_COVERAGE {
 
     output:
     tuple val(sample_id), env(PASSES), emit: result
+    tuple val(sample_id), path("${sample_id}.annotation_check.tsv"), emit: metrics
 
     script:
     def min_coverage = params.annotation_min_coverage
@@ -35,6 +36,7 @@ process CHECK_ANNOTATION_COVERAGE {
     else
         PASSES="false"
     fi
+    printf 'passes\\tn50_percent\\n%s\\t%s\\n' "\$PASSES" "\$coverage_pct" > ${sample_id}.annotation_check.tsv
     """
 }
 

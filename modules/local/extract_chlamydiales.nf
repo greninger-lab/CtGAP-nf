@@ -22,6 +22,7 @@ process EXTRACT_CHLAMYDIALES {
     output:
     tuple val(sample_id), path("${sample_id}_trim_scrub_R1.fastq.gz"), path("${sample_id}_trim_scrub_R2.fastq.gz"), emit: reads
     path "scrub.${sample_id}.status.txt",                                                                            emit: status
+    tuple val(sample_id), path("${sample_id}.scrub_counts.tsv"), emit: counts
 
     script:
     """
@@ -41,6 +42,10 @@ process EXTRACT_CHLAMYDIALES {
             --include-parents \\
             --fastq-output
     fi
+
+    awk 'END {print "r1_reads\\tr2_reads"; printf "%.0f\\n", NR/4}' "\$tmp1" > r1.count
+    awk 'END {printf "%.0f\\n", NR/4}' "\$tmp2" > r2.count
+    { head -1 r1.count; paste <(tail -1 r1.count) r2.count; } > ${sample_id}.scrub_counts.tsv
 
     gzip -c "\$tmp1" > ${sample_id}_trim_scrub_R1.fastq.gz
     gzip -c "\$tmp2" > ${sample_id}_trim_scrub_R2.fastq.gz
