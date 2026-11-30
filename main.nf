@@ -188,10 +188,10 @@ workflow {
                 if (reads.size() != 2) {
                     error "Expected paired-end files (R1 and R2) for sample '${sample_id}', but found ${reads.size()} file(s)"
                 }
-                // Pair discovery removes _R1/_R2 and optional _001; optionally strip _S##_L###.
+                // Strip terminal _S## or _S##_L### and everything following the lane.
                 def clean_id = sample_id
                 if (params.truncate_sample_names) {
-                    clean_id = sample_id.replaceAll(/_S\d+(_L\d+)?$/, '')
+                    clean_id = sample_id.replaceAll(/_S\d+(?:_L\d+.*)?$/, '')
                 }
                 tuple(clean_id, reads[0], reads[1])
             }
@@ -202,7 +202,7 @@ workflow {
                     error "Duplicate sample name '${sample_id}' found in ${params.indir} " +
                           "(${r1_list.size()} file pairs). " +
                           (params.truncate_sample_names
-                              ? "This may be caused by --truncate_sample_names stripping _S##_L### suffixes. " +
+                              ? "This may be caused by --truncate_sample_names stripping _S##_L### and subsequent suffixes. " +
                                 "Use --truncate_sample_names false to keep original names, or rename input files."
                               : "Each sample must have a unique name.")
                 }
@@ -412,7 +412,8 @@ workflow {
     if (params.assembly_filter_enabled) {
         FILTER_INDEX_ASSEMBLY(ch_best_assembly)
         FILTER_MINIMAP2_ALIGN(FILTER_INDEX_ASSEMBLY.out.indexed)
-        FILTER_APPLY_CONTIGS(FILTER_MINIMAP2_ALIGN.out.aligned)
+        ch_contig_filter = Channel.value(file("${projectDir}/bin/filter_assembly_contigs.py", checkIfExists: true))
+        FILTER_APPLY_CONTIGS(FILTER_MINIMAP2_ALIGN.out.aligned, ch_contig_filter)
 
         // Use filtered assembly for downstream
         ch_final_candidates = FILTER_APPLY_CONTIGS.out.assembly

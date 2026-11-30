@@ -140,12 +140,14 @@ nextflow run main.nf --indir /path/to/fastqs/ --outdir results/
 
 Read-mate suffixes (`_R1`/`_R2`, optionally followed by `_001`) and `.fastq.gz`
 are always excluded from sample IDs. By default, `--truncate_sample_names true`
-also removes trailing Illumina `_S##` or `_S##_L###` metadata:
+also removes terminal Illumina `_S##` metadata, or `_S##_L###` and everything
+following it (including taxonomic IDs such as `_51291`):
 
 | Example FASTQ | Default sample ID | With `--truncate_sample_names false` |
 |---|---|---|
 | `CHIR-018C_S84_L001_R1_001.fastq.gz` | `CHIR-018C` | `CHIR-018C_S84_L001` |
 | `CHIR-030_S83_L001_R2_001.fastq.gz` | `CHIR-030` | `CHIR-030_S83_L001` |
+| `CHIR_022C_S50_L001_51291_R1.fastq.gz` | `CHIR_022C` | `CHIR_022C_S50_L001_51291` |
 | `V402426844_R1.fastq.gz` | `V402426844` | `V402426844` |
 
 This applies only to glob-based input; CSV sample IDs are used as provided.
@@ -201,7 +203,7 @@ All parameters can be set via command line (`--param value`) or in `nextflow.con
 | `--outdir` | `../output` | Output directory |
 | `--mode` | `auto` | Assembly mode: `auto`, `denovo`, or `reference-denovo` |
 | `--organism` | `ct` | Organism code |
-| `--truncate_sample_names` | `true` | Remove trailing Illumina `_S##` or `_S##_L###` metadata from sample IDs; mate/file suffixes are always excluded (glob mode only) |
+| `--truncate_sample_names` | `true` | Remove terminal `_S##`, or `_S##_L###` and everything following it; mate/file suffixes are always excluded (glob mode only) |
 
 ### Optional Features
 
@@ -279,6 +281,21 @@ skipped** and no final assembly output is created:
 
 Reports include mapped depth, the reference used, reference breadth, the threshold,
 actual R1/R2 read counts, and reasons such as `NO_READ_PAIRS` or `LOW_MAPPED_DEPTH`.
+
+### Assembly Contig Filtering
+
+The contig filter uses base-level minimap2 alignments (`-c --secondary=no`),
+requiring at least 90% aligned identity and 50% query coverage by default
+(`--filter_min_identity` and `--filter_min_coverage`). Coverage uses the union of
+aligned query intervals, so overlapping alignments cannot inflate it above 100%.
+Unaligned scaffold gaps count against coverage, but not aligned identity.
+
+If no passing contig reaches `--quast_min_contig`, the filter retains the original
+assembly. This includes cases where only tiny fragments pass. The per-sample
+`best/*.filter_report.txt` records `ORIGINAL_RETAINED_NO_ELIGIBLE_FILTERED_CONTIGS`
+and shows both filter decisions and final actions. Kept counts and sizes describe
+the actual output, including fallback. Retained originals still undergo the final
+length gate and should be reviewed for contaminants when fallback is reported.
 
 ### Final Assembly Length Gate
 
@@ -516,6 +533,7 @@ repository root (the routing tests do not run a real assembler or require databa
 
 ```bash
 python3 -B -m unittest discover -s tests -v
+nextflow run tests/contig_filter_routing.nf --outdir contig-filter-test-output
 nextflow run tests/assembly_routing.nf --outdir coverage-test-output
 nextflow run tests/assembly_routing.nf --all_rejected true --outdir coverage-test-empty-output
 nextflow run tests/final_assembly_routing.nf -c tests/final_assembly_routing.config --outdir final-assembly-test-output
